@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Réservation de salles</title>
+<style>
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; background: #eef2f7; color: #263445; }
+header { background: linear-gradient(135deg, #2c5aa0, #3aa6b9); color: white; text-align: center; padding: 28px 12px 40px; }
+header h1 { margin: 0; font-size: 28px; }
+header p { margin: 6px 0 0; opacity: 0.9; }
+.conteneur { max-width: 900px; margin: -20px auto 30px; padding: 0 12px; }
+.carte { background: white; border-radius: 12px; padding: 20px; margin-bottom: 18px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08); }
+h2 { margin-top: 0; color: #2c5aa0; font-size: 20px; }
+h3 { color: #3a6ea5; margin-bottom: 6px; }
+label { display: block; margin-top: 12px; font-weight: 600; font-size: 14px; }
+input, select { display: block; width: 100%; max-width: 380px; padding: 9px 10px; margin-top: 4px; border: 1px solid #c5cedb; border-radius: 8px; font-size: 15px; }
+input:focus, select:focus { outline: none; border-color: #2c5aa0; box-shadow: 0 0 0 3px rgba(44, 90, 160, 0.15); }
+button { margin-top: 14px; padding: 9px 18px; background: #2c5aa0; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
+button:hover { background: #224a85; }
+#listeReservations, #listeSalles { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { background: #2c5aa0; color: white; padding: 10px; text-align: left; }
+td { padding: 9px 10px; border-bottom: 1px solid #e3e8ef; }
+tr:nth-child(even) td { background: #f7f9fc; }
+td button { margin-top: 0; padding: 5px 10px; font-size: 13px; }
+button[onclick^="annuler"] { background: #d9534f; }
+button[onclick^="annuler"]:hover { background: #b9403c; }
+.annulee td { color: #999; text-decoration: line-through; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Gestion des réservations de salles</h1>
+  <p>Salles de réunion et espaces de coworking</p>
+</header>
+
+<div class="conteneur">
+<div class="carte">
+
+<!-- 1. FORMULAIRE DE RESERVATION -->
+<h2>Nouvelle réservation</h2>
+<label>Nom du client : <input type="text" id="nom"></label>
+<label>Salle : <select id="salle"></select></label>
+<label>Date : <input type="date" id="date"></label>
+<label>Heure de début : <input type="time" id="debut"></label>
+<label>Heure de fin : <input type="time" id="fin"></label>
+<label>Nombre de personnes : <input type="number" id="nb" min="1"></label>
+<button onclick="reserver()">Réserver</button>
+
+</div>
+<div class="carte">
+<!-- 2. LISTE DES RESERVATIONS -->
+<h2>Réservations</h2>
+<div id="listeReservations"></div>
+
+</div>
+<div class="carte">
+<!-- 3. SALLES -->
+<h2>Salles</h2>
+<div id="listeSalles"></div>
+<label>Ajouter un équipement à la salle :
+  <select id="salleEquip"></select>
+</label>
+<label>Équipement : <input type="text" id="equipement"></label>
+<button onclick="ajouterEquipement()">Ajouter l’équipement</button>
+
+<h3>Ajouter une salle</h3>
+<label>Nom de la salle : <input type="text" id="nomSalle"></label>
+<label>Capacité : <input type="number" id="capaciteSalle" min="1"></label>
+<label>Tarif par heure (DT) : <input type="number" id="tarifSalle" min="0" step="0.5"></label>
+<label>Équipements : <input type="text" id="equipSalle"></label>
+<button onclick="ajouterSalle()">Ajouter la salle</button>
+
+</div>
+<div class="carte">
+<!-- 4. STATISTIQUES -->
+<h2>Statistiques</h2>
+<div id="stats"></div>
+
+</div>
+</div>
+
+<script>
+// ----- Les données (partagées avec le programme C via le serveur) -----
+let salles = [
+  { nom: "Salle A", capacite: 20, tarif: 40, equipements: "Projecteur, Tableau" },
+  { nom: "Salle B", capacite: 8, tarif: 25, equipements: "Ecran" }
+];
+let reservations = [];
+
+// ----- Communication avec le serveur (fichiers reservations.txt et tarifs.txt) -----
+async function sauvegarder() {
+  try {
+    await fetch("/api/donnees", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ salles, reservations })
+    });
+  } catch (e) {
+    alert("Impossible de sauvegarder : le serveur est-il lancé ?");
+  }
+}
+
+async function charger() {
+  try {
+    const rep = await fetch("/api/donnees");
+    const d = await rep.json();
+    if (d.salles.length > 0) salles = d.salles;
+    reservations = d.reservations;
+  } catch (e) {
+    alert("Serveur injoignable : lancez 'node server.js' puis ouvrez http://localhost:3000/interface_simple.html");
+  }
+  afficher();
+}
+
+// ----- Fonctions (même idée que le programme en C) -----
+function convertirMinutes(heure) {
+  let parties = heure.split(":");
+  return Number(parties[0]) * 60 + Number(parties[1]);
+}
+
+function trouverSalle(nom) {
+  for (let i = 0; i < salles.length; i++) {
+    if (salles[i].nom === nom) return salles[i];
+  }
+}
+
+function verifierDisponibilite(nomSalle, date, debut, fin) {
+  for (let i = 0; i < reservations.length; i++) {
+    let r = reservations[i];
+    if (r.statut === "Annulee") continue;              // une annulée ne bloque pas
+    if (r.salle === nomSalle && r.date === date) {
+      if (convertirMinutes(debut) < convertirMinutes(r.fin) &&
+          convertirMinutes(fin) > convertirMinutes(r.debut)) {
+        return false;                                  // salle occupée
+      }
+    }
+  }
+  return true;
+}
+
+function reserver() {
+  let nom = document.getElementById("nom").value;
+  let nomSalle = document.getElementById("salle").value;
+  let date = document.getElementById("date").value;
+  let debut = document.getElementById("debut").value;
+  let fin = document.getElementById("fin").value;
+  let nb = Number(document.getElementById("nb").value);
+
+  // contrôle de saisie
+  if (nom === "" || date === "" || debut === "" || fin === "") {
+    alert("Veuillez remplir tous les champs.");
+    return;
+  }
+  if (convertirMinutes(fin) <= convertirMinutes(debut)) {
+    alert("L’heure de fin doit être après l’heure de début.");
+    return;
+  }
+  if (nb <= 0) {
+    alert("Le nombre de personnes doit être au moins 1.");
+    return;
+  }
+
+  let salle = trouverSalle(nomSalle);
+  if (nb > salle.capacite) {
+    alert("Capacité insuffisante (maximum " + salle.capacite + ").");
+    return;
+  }
+  if (verifierDisponibilite(nomSalle, date, debut, fin) === false) {
+    alert("Salle déjà occupée à ce moment.");
+    return;
+  }
+
+  // tarif = tarif horaire x durée
+  let duree = (convertirMinutes(fin) - convertirMinutes(debut)) / 60;
+  let tarif = salle.tarif * duree;
+
+  reservations.push({
+    id: reservations.length + 1, nom: nom, salle: nomSalle, date: date,
+    debut: debut, fin: fin, nb: nb, tarif: tarif, statut: "Confirmee"
+  });
+  sauvegarder();
+  afficher();
+  alert("Réservation ajoutée. Montant : " + tarif.toFixed(2) + " DT");
+}
+
+function annuler(i) {
+  reservations[i].statut = "Annulee";
+  sauvegarder();
+  afficher();
+}
+
+function facture(i) {
+  let r = reservations[i];
+  let duree = (convertirMinutes(r.fin) - convertirMinutes(r.debut)) / 60;
+  alert("===== FACTURE =====\n" +
+        "Client : " + r.nom + "\n" +
+        "Salle : " + r.salle + "\n" +
+        "Date : " + r.date + "\n" +
+        "Durée : " + duree.toFixed(2) + " heures\n" +
+        "Montant : " + r.tarif.toFixed(2) + " DT");
+}
+
+function ajouterEquipement() {
+  let salle = trouverSalle(document.getElementById("salleEquip").value);
+  let equipement = document.getElementById("equipement").value;
+
+  if (equipement === "") {
+    alert("Veuillez écrire un équipement.");
+    return;
+  }
+  if (salle.equipements === "") {
+    salle.equipements = equipement;
+  } else {
+    salle.equipements = salle.equipements + ", " + equipement;
+  }
+  document.getElementById("equipement").value = "";
+  sauvegarder();
+  afficher();
+}
+
+function ajouterSalle() {
+  let nom = document.getElementById("nomSalle").value;
+  let capacite = Number(document.getElementById("capaciteSalle").value);
+  let tarif = Number(document.getElementById("tarifSalle").value);
+  let equipements = document.getElementById("equipSalle").value;
+
+  // contrôle de saisie
+  if (nom === "") {
+    alert("Veuillez écrire le nom de la salle.");
+    return;
+  }
+  if (trouverSalle(nom) !== undefined) {
+    alert("Cette salle existe déjà.");
+    return;
+  }
+  if (capacite <= 0) {
+    alert("La capacité doit être au moins 1.");
+    return;
+  }
+  if (tarif <= 0) {
+    alert("Le tarif doit être supérieur à 0.");
+    return;
+  }
+
+  salles.push({ nom: nom, capacite: capacite, tarif: tarif, equipements: equipements });
+
+  // vider les champs
+  document.getElementById("nomSalle").value = "";
+  document.getElementById("capaciteSalle").value = "";
+  document.getElementById("tarifSalle").value = "";
+  document.getElementById("equipSalle").value = "";
+
+  sauvegarder();
+  afficher();
+  alert("Salle ajoutée.");
+}
+
+// ----- Affichage -----
+function afficher() {
+  // liste des salles + listes déroulantes
+  let html = "<table><tr><th>Salle</th><th>Capacité</th><th>Tarif/heure</th><th>Équipements</th></tr>";
+  let options = "";
+  for (let i = 0; i < salles.length; i++) {
+    html += "<tr><td>" + salles[i].nom + "</td><td>" + salles[i].capacite +
+            "</td><td>" + salles[i].tarif + " DT</td><td>" + salles[i].equipements + "</td></tr>";
+    options += "<option>" + salles[i].nom + "</option>";
+  }
+  document.getElementById("listeSalles").innerHTML = html + "</table>";
+  document.getElementById("salle").innerHTML = options;
+  document.getElementById("salleEquip").innerHTML = options;
+
+  // liste des réservations
+  html = "<table><tr><th>ID</th><th>Client</th><th>Salle</th><th>Date</th><th>Horaire</th><th>Pers.</th><th>Tarif</th><th>Statut</th><th></th></tr>";
+  for (let i = 0; i < reservations.length; i++) {
+    let r = reservations[i];
+    html += "<tr class='" + (r.statut === "Annulee" ? "annulee" : "") + "'><td>" + r.id +
+            "</td><td>" + r.nom + "</td><td>" + r.salle + "</td><td>" + r.date +
+            "</td><td>" + r.debut + " - " + r.fin + "</td><td>" + r.nb +
+            "</td><td>" + r.tarif.toFixed(2) + " DT</td><td>" + r.statut + "</td><td>" +
+            "<button onclick='facture(" + i + ")'>Facture</button> ";
+    if (r.statut === "Confirmee") {
+      html += "<button onclick='annuler(" + i + ")'>Annuler</button>";
+    }
+    html += "</td></tr>";
+  }
+  document.getElementById("listeReservations").innerHTML = html + "</table>";
+
+  afficherStats();
+}
+
+function afficherStats() {
+  let html = "<h3>Chiffre d’affaires par salle</h3>";
+  let total = 0;
+  let compteurSalle = {};
+  let compteurMois = {};
+
+  for (let i = 0; i < reservations.length; i++) {
+    let r = reservations[i];
+    if (r.statut === "Annulee") continue;               // on ignore les annulées
+    total += r.tarif;
+    compteurSalle[r.salle] = (compteurSalle[r.salle] || 0) + 1;
+    let mois = r.date.substring(0, 7);                  // exemple : 2026-12
+    compteurMois[mois] = (compteurMois[mois] || 0) + 1;
+  }
+
+  for (let i = 0; i < salles.length; i++) {
+    let ca = 0;
+    for (let j = 0; j < reservations.length; j++) {
+      if (reservations[j].salle === salles[i].nom && reservations[j].statut !== "Annulee") {
+        ca += reservations[j].tarif;
+      }
+    }
+    html += salles[i].nom + " : " + ca.toFixed(2) + " DT<br>";
+  }
+  html += "<b>Total : " + total.toFixed(2) + " DT</b>";
+
+  html += "<h3>Réservations par mois</h3>";
+  for (let mois in compteurMois) {
+    html += mois + " : " + compteurMois[mois] + "<br>";
+  }
+
+  html += "<h3>Salle la plus populaire</h3>";
+  let max = 0;
+  for (let nom in compteurSalle) {
+    if (compteurSalle[nom] > max) max = compteurSalle[nom];
+  }
+  for (let nom in compteurSalle) {
+    if (compteurSalle[nom] === max) html += nom + " : " + max + " réservation(s)<br>";
+  }
+  document.getElementById("stats").innerHTML = html;
+}
+
+charger();
+</script>
+</body>
+</html>
